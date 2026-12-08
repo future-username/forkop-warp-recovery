@@ -40,24 +40,16 @@ var obfuscationKeys = []string{
 
 type localRouter struct{}
 
-type endpoint struct {
-	Port     int
-	Password string
-}
-
 type routePlan struct {
 	Tunnels           []tunnel
-	Primary           string
-	Secondary         string
-	PrimaryStatus     int
-	SecondaryStatus   int
 	Timeout           int
 	Interval          int
 	Threshold         int
-	Ports             map[string]endpoint
-	Registration      bool
+	Bound             map[string]bool
+	Direct            string
+	Registration      string
 	RegistrationReady bool
-	Cascades          map[string]bool
+	Cascades          map[string]string
 }
 
 func command(ctx context.Context, timeout time.Duration, input string, args ...string) ([]byte, error) {
@@ -109,66 +101,50 @@ func (localRouter) List(ctx context.Context) ([]tunnel, error) {
 	return p.Tunnels, err
 }
 
-func safeURL(raw string) bool {
-	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Hostname() != "" &&
-		u.User == nil && len(raw) <= 1024 && !strings.ContainsAny(raw, "\r\n\x00")
+type clashReply struct {
+	Status int
+	Body   string
 }
 
-// Verify the listener's generation-specific SOCKS credentials before treating
-// a failed HTTP request as evidence about the tunnel.
-func authenticated(ctx context.Context, e endpoint) bool {
-	if e.Port < 1024 || e.Port > 65535 || len(e.Password) != 48 {
-		return false
-	}
-	if _, err := hex.DecodeString(e.Password); err != nil {
-		return false
-	}
-	c, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(e.Port)))
+type clashRequester func(context.Context, string, time.Duration) (clashReply, error)
+
+func clashGET(ctx context.Context, path string, timeout time.Duration) (clashReply, error) {
+	var response clashReply
+	out, err := command(ctx, timeout+12*time.Second, "", "/usr/bin/forkop", "clash_api", "GET", path)
 	if err != nil {
-		return false
+		return response, err
 	}
-	defer c.Close()
-	if c.SetDeadline(time.Now().Add(time.Second)) != nil {
-		return false
-	}
-	buf := make([]byte, 2)
-	if _, err = c.Write([]byte{5, 1, 2}); err != nil {
-		return false
-	}
-	if _, err = io.ReadFull(c, buf); err != nil || buf[0] != 5 || buf[1] != 2 {
-		return false
-	}
-	auth := append([]byte{1, 8}, "recovery"...)
-	auth = append(append(auth, byte(len(e.Password))), e.Password...)
-	if _, err = c.Write(auth); err != nil {
-		return false
-	}
-	_, err = io.ReadFull(c, buf)
-	return err == nil && buf[0] == 1 && buf[1] == 0
+	err = json.Unmarshal(out, &response)
+	return response, err
 }
 
-func httpStatus(ctx context.Context, e endpoint, target string, timeout int) (int, int64) {
-	if !authenticated(ctx, e) {
-		return -1, 0
+// A valid trace requires TLS, HTTP 200 and a parsed exit address in sing-box.
+// Wrong tags, absent endpoints and controller errors remain inconclusive.
+func exitTrace(ctx context.Context, get clashRequester, tag string, timeout time.Duration, exact bool) (string, int64) {
+	if tag == "" {
+		return "unknown", 0
 	}
-	// curl reads the credential from stdin, keeping it out of process arguments.
-	input := fmt.Sprintf("proxy-user = \"recovery:%s\"\n", e.Password)
-	start := time.Now()
-	out, err := command(ctx, time.Duration(timeout+2)*time.Second, input, "/usr/bin/curl",
-		"-q", "--config", "-", "--silent", "--noproxy", "", "--proxy",
-		fmt.Sprintf("socks5h://127.0.0.1:%d", e.Port), "--proto", "=https",
-		"--max-time", strconv.Itoa(timeout), "--head", "--output", "/dev/null",
-		"--write-out", "%{http_code}", "--", target)
-	if err != nil {
-		// During a reload an authenticated listener may have disappeared.
-		if !authenticated(ctx, e) {
-			return -1, 0
+	started := time.Now()
+	path := "/proxies/" + url.PathEscape(tag) + "/exit?timeout=" + strconv.FormatInt(timeout.Milliseconds(), 10)
+	r, err := get(ctx, path, timeout)
+	if err != nil || ctx.Err() != nil {
+		return "unknown", 0
+	}
+	switch r.Status {
+	case 503, 504:
+		return "failed", 0
+	case 200:
+		var trace struct {
+			Outbound string
+			IPv4     struct{ Address string }
+			IPv6     struct{ Address string }
 		}
-		return 0, 0
+		if json.Unmarshal([]byte(r.Body), &trace) == nil && trace.Outbound != "" &&
+			(!exact || trace.Outbound == tag) && (net.ParseIP(trace.IPv4.Address) != nil || net.ParseIP(trace.IPv6.Address) != nil) {
+			return "healthy", max(1, time.Since(started).Milliseconds())
+		}
 	}
-	code, _ := strconv.Atoi(string(out))
-	return code, max(1, time.Since(start).Milliseconds())
+	return "unknown", 0
 }
 
 func (localRouter) Probe(ctx context.Context, t tunnel) probe {
@@ -176,64 +152,47 @@ func (localRouter) Probe(ctx context.Context, t tunnel) probe {
 	if err != nil {
 		return probe{State: "unknown", Reason: "router_read"}
 	}
-	var current *tunnel
-	for i := range p.Tunnels {
-		if p.Tunnels[i].ID == t.ID && p.Tunnels[i].Section == t.Section {
-			current = &p.Tunnels[i]
-			break
+	for _, current := range p.Tunnels {
+		if current.ID == t.ID && current.Section == t.Section && current.Enabled && p.Bound[t.ID] {
+			return probeOutbound(ctx, clashGET, p, current.Tag, t.ID)
 		}
 	}
-	target, ok := p.Ports[t.ID]
-	if current == nil || !current.Enabled || !ok {
+	return probe{State: "unknown", Reason: "no_binding"}
+}
+
+func probeOutbound(ctx context.Context, get clashRequester, p routePlan, tag, id string) probe {
+	timeout := time.Duration(min(30, max(1, p.Timeout))) * time.Second
+	var inventory struct {
+		Proxies map[string]struct{ Type string }
+	}
+	r, err := get(ctx, "/proxies", 5*time.Second)
+	if err != nil || r.Status != 200 || json.Unmarshal([]byte(r.Body), &inventory) != nil || inventory.Proxies[tag].Type != "WARP" {
 		return probe{State: "unknown", Reason: "no_binding"}
 	}
-	if !safeURL(p.Primary) || !safeURL(p.Secondary) || p.PrimaryStatus < 200 || p.PrimaryStatus > 299 ||
-		p.SecondaryStatus < 200 || p.SecondaryStatus > 299 {
-		return probe{State: "unknown", Reason: "probe_settings"}
+	state, latency := exitTrace(ctx, get, tag, timeout, true)
+	switch state {
+	case "healthy":
+		return probe{State: state, Target: "cloudflare_trace", Millis: latency}
+	case "unknown":
+		return probe{State: state, Reason: "no_binding"}
 	}
-	first, _ := url.Parse(p.Primary)
-	second, _ := url.Parse(p.Secondary)
-	if strings.EqualFold(first.Hostname(), second.Hostname()) {
-		return probe{State: "unknown", Reason: "probe_settings"}
+	if inventory.Proxies[p.Direct].Type != "Direct" {
+		return probe{State: "unknown", Reason: "no_control"}
 	}
-	targets := []struct {
-		URL, Name string
-		Code      int
-	}{
-		{p.Primary, "primary", p.PrimaryStatus}, {p.Secondary, "secondary", p.SecondaryStatus},
+	if direct, _ := exitTrace(ctx, get, p.Direct, timeout, true); direct != "healthy" {
+		return probe{State: "waiting", Reason: "no_control"}
 	}
-	timeout := min(30, max(1, p.Timeout))
-	for _, check := range targets {
-		code, latency := httpStatus(ctx, target, check.URL, timeout)
-		switch code {
-		case -1:
-			return probe{State: "unknown", Reason: "no_binding"}
-		case check.Code:
-			return probe{State: "healthy", Target: check.Name, Millis: latency}
+	if cascade := p.Cascades[id]; cascade != "" {
+		if upstream, _ := exitTrace(ctx, get, cascade, timeout, false); upstream != "healthy" {
+			return probe{State: "waiting", Reason: "cascade"}
 		}
 	}
-	for _, check := range targets {
-		code, _ := httpStatus(ctx, p.Ports["_direct"], check.URL, timeout)
-		switch code {
-		case -1:
-			return probe{State: "unknown", Reason: "no_control"}
-		case 0:
-			return probe{State: "waiting", Reason: "wan_or_dns"}
-		case check.Code:
-		default:
-			return probe{State: "waiting", Reason: "test_site"}
-		}
-		if p.Cascades[t.ID] {
-			code, _ := httpStatus(ctx, p.Ports["_cascade_"+t.ID], check.URL, timeout)
-			if code != check.Code {
-				return probe{State: "waiting", Reason: "cascade"}
-			}
-		}
-		if p.Registration {
-			code, _ := httpStatus(ctx, p.Ports["_registration"], check.URL, timeout)
-			if !p.RegistrationReady || code != check.Code {
-				return probe{State: "waiting", Reason: "registration_route"}
-			}
+	if !p.RegistrationReady {
+		return probe{State: "waiting", Reason: "registration_route"}
+	}
+	if p.Registration != "" {
+		if registration, _ := exitTrace(ctx, get, p.Registration, timeout, false); !p.RegistrationReady || registration != "healthy" {
+			return probe{State: "waiting", Reason: "registration_route"}
 		}
 	}
 	return probe{State: "failed", Reason: "warp_unreachable"}
@@ -251,16 +210,10 @@ func (localRouter) Generate(ctx context.Context, t tunnel) (fields, string, int)
 	if !current || t.Licensed {
 		return nil, "config_conflict", 0
 	}
-	args := []string{"/usr/bin/env", "-u", "HTTPS_PROXY", "-u", "HTTP_PROXY", "-u", "ALL_PROXY",
-		"-u", "https_proxy", "-u", "http_proxy", "-u", "all_proxy", "-u", "NO_PROXY", "-u", "no_proxy"}
-	if p.Registration {
-		if !p.RegistrationReady {
-			return nil, "registration_route", 0
-		}
-		args = append(args, "HTTPS_PROXY=http://127.0.0.1:4536")
+	if !p.RegistrationReady {
+		return nil, "registration_route", 0
 	}
-	args = append(args, "/usr/bin/sing-box", "--disable-color", "generate", "warp-profile", "--json")
-	out, err := command(ctx, 45*time.Second, "", args...)
+	out, err := command(ctx, 45*time.Second, "", "/usr/bin/forkop", "generate_warp_profile")
 	if err != nil {
 		detail := string(out)
 		if failure, ok := err.(*exec.ExitError); ok {
@@ -340,29 +293,52 @@ func generateObfuscation(candidate fields) error {
 }
 
 func (localRouter) Apply(ctx context.Context, _ tunnel) error {
-	_, err := command(ctx, 180*time.Second, "", "/etc/init.d/forkop", "reload", "warp_recovery")
-	if err != nil {
-		return err
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	var started struct {
+		Success bool
+		JobID   string `json:"job_id"`
 	}
-	for i := 0; i < 15; i++ {
-		p, err := plan(ctx)
-		if err == nil && (authenticated(ctx, p.Ports["_direct"]) || len(p.Ports) == 0 && !hasEnabled(p.Tunnels)) {
-			return nil
+	out, err := command(ctx, 10*time.Second, "", "/usr/bin/forkop", "service_action_async", "reload")
+	if err != nil || json.Unmarshal(out, &started) != nil || !started.Success || started.JobID == "" {
+		return fmt.Errorf("forkop_reload_rejected")
+	}
+	for ctx.Err() == nil {
+		out, err = command(ctx, 10*time.Second, "", "/usr/bin/forkop", "get_ui_state")
+		var state struct {
+			Actions struct {
+				Service []struct {
+					JobID            string `json:"job_id"`
+					Success, Running bool
+				}
+			}
+			Service struct {
+				Forkop struct {
+					Running int
+					Busy    *string
+				}
+			}
+		}
+		if err == nil && json.Unmarshal(out, &state) == nil {
+			for _, job := range state.Actions.Service {
+				if job.JobID != started.JobID || job.Running {
+					continue
+				}
+				if !job.Success {
+					return fmt.Errorf("forkop_reload_failed")
+				}
+				_, pending := os.Stat("/var/run/forkop/reload.pending")
+				_, locked := os.Stat("/var/run/forkop.reload.lock")
+				if state.Service.Forkop.Running == 1 && state.Service.Forkop.Busy == nil && os.IsNotExist(pending) && os.IsNotExist(locked) {
+					return nil
+				}
+			}
 		}
 		if !sleep(ctx, 2*time.Second) {
 			break
 		}
 	}
 	return fmt.Errorf("forkop_not_ready")
-}
-
-func hasEnabled(items []tunnel) bool {
-	for _, item := range items {
-		if item.Enabled {
-			return true
-		}
-	}
-	return false
 }
 
 func quoted(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }

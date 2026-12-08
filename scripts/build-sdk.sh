@@ -41,15 +41,13 @@ curl --http1.1 -fsSL --connect-timeout 15 --max-time 300 --retry 3 --retry-all-e
 printf '%s  %s\n' "$sha" "$stage/sdk.tar.zst" | sha256sum -c -
 tar --zstd -xf "$stage/sdk.tar.zst" -C "$stage" "$base/staging_dir/host/"
 sdk_apk="$stage/$base/staging_dir/host/bin/apk"
-git clone -q --branch 2.0.0 --depth 1 https://github.com/ushan0v/forkop.git "$stage/forkop"
-node "$root/scripts/patch-forkop.mjs" "$stage/forkop"
 (
     cd "$root"
     GOOS=linux GOARCH="$goarch" GOMIPS=softfloat CGO_ENABLED=0 GOPROXY=off \
         go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$stage/recovery" ./forkop-warp-recovery/src
 )
 if [ "$(id -u)" -eq 0 ]; then
-    sh "$root/scripts/package-apk.sh" "$sdk_apk" "$stage/forkop" "$arch" "$stage/recovery" "$key" "$output"
+    sh "$root/scripts/package-apk.sh" "$sdk_apk" "$arch" "$stage/recovery" "$key" "$output"
 else
-    sudo -n sh "$root/scripts/package-apk.sh" "$sdk_apk" "$stage/forkop" "$arch" "$stage/recovery" "$key" "$output"
+    sudo -n sh "$root/scripts/package-apk.sh" "$sdk_apk" "$arch" "$stage/recovery" "$key" "$output"
 fi

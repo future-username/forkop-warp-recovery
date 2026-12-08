@@ -64,9 +64,7 @@ func run(ctx context.Context) error {
 	}
 	var next time.Time
 	for ctx.Err() == nil {
-		reloadPath := filepath.Join(runtimeDir, "reload")
-		if os.Remove(reloadPath) == nil {
-			_ = (localRouter{}).Apply(ctx, tunnel{})
+		if os.Remove(filepath.Join(runtimeDir, "refresh")) == nil {
 			next = time.Time{}
 		}
 		manualPath := filepath.Join(runtimeDir, "check")
@@ -151,7 +149,7 @@ func rpc(ctx context.Context, method string) error {
 				return err
 			}
 		}
-		f, err := os.OpenFile(filepath.Join(runtimeDir, "reload"), os.O_CREATE|os.O_WRONLY, 0600)
+		f, err := os.OpenFile(filepath.Join(runtimeDir, "refresh"), os.O_CREATE|os.O_WRONLY, 0600)
 		if err != nil {
 			return err
 		}

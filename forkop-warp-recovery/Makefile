@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=forkop-warp-recovery
-PKG_VERSION:=0.1.0
+PKG_VERSION:=0.1.1
 PKG_RELEASE:=1
 PKG_LICENSE:=GPL-2.0-or-later
 
@@ -11,7 +11,7 @@ define Package/forkop-warp-recovery
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Forkop WARP recovery service
-  DEPENDS:=+forkop +curl +ca-bundle +ucode +ucode-mod-fs +ucode-mod-uci @(x86_64||aarch64||arm||mips||mipsel||mips64||mips64el||i386||riscv64||powerpc64)
+  DEPENDS:=+forkop +ca-bundle +ucode +ucode-mod-fs +ucode-mod-uci @(x86_64||aarch64||arm||mips||mipsel||mips64||mips64el||i386||riscv64||powerpc64)
 endef
 
 define Package/forkop-warp-recovery/conffiles

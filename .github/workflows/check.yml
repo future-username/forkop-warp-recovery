@@ -26,8 +26,7 @@ jobs:
         run: go test -race -v ./...
       - name: Check LuCI and shell syntax
         run: |
-          node --check scripts/patch-forkop.mjs
-          node --check luci-app-forkop-warp-recovery/htdocs/luci-static/resources/forkop/warp-recovery.js
+          node --check luci-app-forkop-warp-recovery/htdocs/luci-static/resources/view/forkop-warp-recovery.js
           sh -n scripts/build-sdk.sh
           sh -n scripts/package-apk.sh
           sh -n install.sh
@@ -66,7 +65,7 @@ jobs:
           trap 'rm -f -- "$key"' EXIT
           if [ "$RELEASE" = true ]; then
             test "$REF_TYPE" = tag
-            test "$REF_NAME" = v0.1.0-r1
+            test "$REF_NAME" = v0.1.1-r1
             test -n "$APK_SIGNING_KEY"
             printf '%s\n' "$APK_SIGNING_KEY" > "$key"
           else
@@ -97,8 +96,11 @@ jobs:
           VERSION: ${{ github.ref_name }}
         run: |
           set -eu
-          for target in dist/*; do
-            tar -C "$target" -czf "$target.tar.gz" .
+          for target in dist/apk-*; do
+            name="$(basename "$target")"
+            name="${name#apk-}"
+            mv "$target" "dist/$name"
+            (cd dist && zip -qr "forkop-warp-recovery-$VERSION-$name.zip" "$name")
           done
           gh release create "$VERSION" --repo "$REPOSITORY" --verify-tag --draft \
-            --title "$VERSION" --notes "Публикуйте после стендовой приёмки." dist/*.tar.gz
+            --title "$VERSION" --notes "Публикуйте после стендовой приёмки." dist/*.zip

@@ -7,7 +7,7 @@ let constants = require("singbox.constants");
 let core = require("core.constants");
 let common = require("core.common");
 let amnezia = require("singbox.amnezia");
-let probes = require("probes");
+let inventory = require("inventory");
 
 function same(a, b) {
     if (type(a) != type(b))
@@ -51,38 +51,31 @@ if (ARGV[0] == "staged") {
 let cursor = uci.cursor();
 connections.load();
 let settings = cursor.get_all("forkop", "settings") ?? {};
-let cfg = probes.config();
+let cfg = inventory.config();
 let runtime = common.read_json_file(settings.config_path ?? "/etc/sing-box/config.json") ?? {};
-let running = probes.map_outbounds(runtime);
-let rows = probes.inventory(cursor, cfg.watch);
+let running = {};
+for (let item in [ ...(runtime.outbounds ?? []), ...(runtime.endpoints ?? []) ])
+    running[item.tag] = item;
+let rows = inventory.inventory(cursor, cfg.watch);
 let registration = connections.download_via_proxy_enabled(settings, "warp_profiles");
-let reg_tag = registration ? probes.section_tag(connections.download_via_proxy_section(settings, "warp_profiles")) : null;
+let reg_tag = registration ? inventory.section_tag(connections.download_via_proxy_section(settings, "warp_profiles")) : null;
 let plan = {
-    Tunnels: [], Ports: {}, Cascades: {},
-    Registration: registration, RegistrationReady: !registration,
+    Tunnels: [], Bound: {}, Cascades: {}, Direct: "",
+    Registration: registration ? reg_tag : "", RegistrationReady: !registration,
     Primary: settings.latency_test_url || "https://www.gstatic.com/generate_204",
-    Secondary: cfg.global.secondary_url ?? "https://cp.cloudflare.com/generate_204",
-    PrimaryStatus: int(cfg.global.primary_status ?? 204),
-    SecondaryStatus: int(cfg.global.secondary_status ?? 204),
+    Secondary: cfg.global.secondary_url ?? "https://connectivitycheck.platform.hicloud.com/generate_204",
     Timeout: int(cfg.global.timeout ?? 5),
     Interval: int(cfg.global.interval ?? 60),
     Threshold: int(cfg.global.threshold ?? 3)
 };
 
-function add(key, name, outbound) {
-    let candidate = probes.binding(runtime, name, outbound);
-    if (candidate != null)
-        plan.Ports[key] = candidate;
-}
-
 if (running[constants.DIRECT_OUTBOUND_TAG]?.type == "direct")
-    add("_direct", "direct", constants.DIRECT_OUTBOUND_TAG);
+    plan.Direct = constants.DIRECT_OUTBOUND_TAG;
 if (registration && running[reg_tag] != null) {
-    add("_registration", "registration", reg_tag);
     let tag = constants.WARP_PROFILES_MIXED_INBOUND_TAG;
     let proxy = filter(runtime.inbounds ?? [], (i) => i.tag == tag && i.type == "mixed" &&
         i.listen == "127.0.0.1" && i.listen_port == constants.WARP_PROFILES_MIXED_INBOUND_PORT);
-    let rules = filter(runtime.route?.rules ?? [], (r) => probes.route_matches(r, tag, reg_tag));
+    let rules = filter(runtime.route?.rules ?? [], (r) => inventory.route_matches(r, tag, reg_tag));
     plan.RegistrationReady = length(proxy) == 1 && length(rules) == 1;
 }
 
@@ -100,13 +93,10 @@ for (let row in rows) {
     if (registration && wanted.profile != null)
         wanted.profile.detour = reg_tag;
     if (row.cascade != "") {
-        wanted.detour = probes.section_tag(row.cascade);
-        plan.Cascades[row.id] = true;
+        wanted.detour = inventory.section_tag(row.cascade);
+        plan.Cascades[row.id] = wanted.detour;
     }
-    if (!same(wanted, running[row.tag]))
-        continue;
-    add(row.id, "t-" + row.id, row.tag);
-    if (row.cascade != "" && running[wanted.detour] != null)
-        add("_cascade_" + row.id, "c-" + row.id, wanted.detour);
+    if (same(wanted, running[row.tag]))
+        plan.Bound[row.id] = true;
 }
 print(sprintf("%J", plan));
