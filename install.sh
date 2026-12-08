@@ -13,7 +13,6 @@ fail() {
 . /etc/openwrt_release
 [ "${DISTRIB_RELEASE:-}" = 25.12.6 ] || fail "supported OpenWrt release: 25.12.6 (found ${DISTRIB_RELEASE:-unknown})"
 command -v apk >/dev/null 2>&1 || fail "the apk package manager is required"
-command -v wget >/dev/null 2>&1 || fail "wget is required"
 
 arch=$(apk --print-arch)
 case "$arch" in
@@ -55,22 +54,14 @@ verify_sha() {
     printf '%s  %s\n' "$1" "$2" | sha256sum -c -
 }
 
+download() {
+    curl --http1.1 -fsSL --proto '=https' --proto-redir '=https' \
+        --connect-timeout 15 --max-time 120 --retry 2 --retry-all-errors -o "$1" "$2"
+}
+
 if [ -e "$trust_path" ]; then
     verify_sha "$key_sha" "$trust_path" ||
         fail "an unrelated signing key already occupies $trust_path"
-fi
-
-printf 'OpenWrt %s, APK architecture %s. Downloading %s.\n' "$DISTRIB_RELEASE" "$arch" "$target"
-base=https://github.com/future-username/forkop-warp-recovery/releases/download/v$apk_version
-wget -qO "$stage/bundle.zip" "$base/forkop-warp-recovery-v$apk_version-$target.zip" ||
-    fail "could not download the release archive"
-verify_sha "$bundle_sha" "$stage/bundle.zip" || fail "archive checksum mismatch"
-
-if [ "$core_installed" = false ]; then
-    core=https://github.com/ushan0v/sing-box-forkop/releases/download/v$core_version
-    wget -qO "$stage/core.apk" "$core/sing-box-forkop_${core_version}_base_$arch.apk" ||
-        fail "could not download sing-box-forkop"
-    verify_sha "$core_sha" "$stage/core.apk" || fail "sing-box-forkop checksum mismatch"
 fi
 
 # Fetch dependencies before the Forkop lifecycle hooks can change networking.
@@ -78,8 +69,22 @@ set -- curl ca-bundle
 if ! command -v unzip >/dev/null 2>&1; then
     set -- "$@" unzip
 fi
-apk update || fail "could not refresh the OpenWrt package indexes"
+apk update || apk update || fail "could not refresh the OpenWrt package indexes"
 apk add "$@" || fail "could not install dependencies from OpenWrt repositories"
+
+printf 'OpenWrt %s, APK architecture %s. Downloading %s.\n' "$DISTRIB_RELEASE" "$arch" "$target"
+base=https://github.com/future-username/forkop-warp-recovery/releases/download/v$apk_version
+download "$stage/bundle.zip" "$base/forkop-warp-recovery-v$apk_version-$target.zip" ||
+    fail "could not download the release archive"
+verify_sha "$bundle_sha" "$stage/bundle.zip" || fail "archive checksum mismatch"
+
+if [ "$core_installed" = false ]; then
+    core=https://github.com/ushan0v/sing-box-forkop/releases/download/v$core_version
+    download "$stage/core.apk" "$core/sing-box-forkop_${core_version}_base_$arch.apk" ||
+        fail "could not download sing-box-forkop"
+    verify_sha "$core_sha" "$stage/core.apk" || fail "sing-box-forkop checksum mismatch"
+fi
+
 unzip -q "$stage/bundle.zip" -d "$stage"
 cd "$stage/$target"
 sha256sum -c SHA256SUMS || fail "package checksum mismatch"
