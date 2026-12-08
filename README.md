@@ -9,7 +9,7 @@
 Выполните по SSH от имени root:
 
 ```sh
-sh -c 'f=$(mktemp) || exit 1; trap "rm -f -- \"\$f\"" EXIT; wget -qO "$f" https://raw.githubusercontent.com/future-username/forkop-warp-recovery/main/install.sh && sh "$f"'
+sh -c 'f=$(mktemp) || exit 1; trap "rm -f -- \"\$f\"" EXIT; wget -qO "$f" https://raw.githubusercontent.com/future-username/forkop-warp-recovery/0a86986f4813d4dba5451c23d15c1f78f5270df1/install.sh && sh "$f"'
 ```
 
 Для NanoPi R3S установщик читает `aarch64_generic` из `/etc/apk/arch`. Он скачивает архив, проверяет SHA-256 и подписи, затем устанавливает `forkop-warp-recovery` и `luci-app-forkop-warp-recovery`. [Релизы](https://github.com/future-username/forkop-warp-recovery/releases)
