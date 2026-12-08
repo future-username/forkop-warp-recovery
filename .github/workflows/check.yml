@@ -30,6 +30,7 @@ jobs:
           node --check luci-app-forkop-warp-recovery/htdocs/luci-static/resources/forkop/warp-recovery.js
           sh -n scripts/build-sdk.sh
           sh -n scripts/package-apk.sh
+          sh -n install.sh
   apk:
     needs: tests
     runs-on: ubuntu-24.04
