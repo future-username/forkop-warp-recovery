@@ -32,7 +32,8 @@ trap 'rm -rf -- "$stage"' EXIT
 
 tag=$(printf '%s' "$target" | tr / -)
 base="openwrt-sdk-25.12.6-${tag}_gcc-14.3.0_musl.Linux-x86_64"
-curl -fsSL --retry 3 "https://downloads.openwrt.org/releases/25.12.6/targets/$target/$base.tar.zst" -o "$stage/sdk.tar.zst"
+curl --http1.1 -fsSL --connect-timeout 15 --max-time 300 --retry 3 --retry-all-errors \
+    "https://downloads.openwrt.org/releases/25.12.6/targets/$target/$base.tar.zst" -o "$stage/sdk.tar.zst"
 printf '%s  %s\n' "$sha" "$stage/sdk.tar.zst" | sha256sum -c -
 tar --zstd -xf "$stage/sdk.tar.zst" -C "$stage" "$base/staging_dir/host/"
 sdk_apk="$stage/$base/staging_dir/host/bin/apk"
