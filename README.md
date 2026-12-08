@@ -26,7 +26,7 @@ apk info -v forkop luci-app-forkop sing-box-forkop
 Выполните одну команду по SSH от имени root на роутере с OpenWrt 25.12.6. Скрипт проверит версию системы, определит архитектуру через `apk --print-arch` и установит нужные APK.
 
 ```sh
-sh -c 'f=$(mktemp) || exit 1; trap "rm -f -- \"\$f\"" EXIT; wget -qO "$f" https://raw.githubusercontent.com/future-username/forkop-warp-recovery/main/install.sh && sh "$f"'
+sh -c 'f=$(mktemp) || exit 1; trap "rm -f -- \"\$f\"" EXIT; wget -qO "$f" https://raw.githubusercontent.com/future-username/forkop-warp-recovery/cfbb10fee4d379774f7a3d051dce296302b35dff/install.sh && sh "$f"'
 ```
 
 Для нового устройства установщик скачивает ядро sing-box-forkop 1.14.4-r1 и проверяет его по закреплённой контрольной сумме. Если эта версия ядра уже есть, она сохраняется. Существующую конфигурацию скрипт копирует в закрытый каталог `/etc/forkop-warp-recovery-install.*`. При применении Forkop возможен краткий перерыв связи.
