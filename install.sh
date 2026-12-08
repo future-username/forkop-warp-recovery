@@ -9,12 +9,23 @@ fail() {
 }
 
 [ "$(id -u)" -eq 0 ] || fail "run as root on the router"
-[ -r /etc/openwrt_release ] || fail "OpenWrt 25.12.6 is required"
+[ -r /etc/openwrt_release ] || fail "OpenWrt 25.12.5 or 25.12.6 is required"
 . /etc/openwrt_release
-[ "${DISTRIB_RELEASE:-}" = 25.12.6 ] || fail "supported OpenWrt release: 25.12.6 (found ${DISTRIB_RELEASE:-unknown})"
+case "${DISTRIB_RELEASE:-}" in
+    25.12.5|25.12.6) ;;
+    *) fail "supported OpenWrt releases: 25.12.5 and 25.12.6 (found ${DISTRIB_RELEASE:-unknown})" ;;
+esac
 command -v apk >/dev/null 2>&1 || fail "the apk package manager is required"
 
-arch=$(apk --print-arch)
+arch=
+if [ -r /etc/apk/arch ]; then
+    arch=$(awk 'NF && $1 !~ /^#/ { print $1; exit }' /etc/apk/arch)
+fi
+# --print-arch reports the architecture compiled into apk itself.
+arch=${arch:-$(apk --print-arch)}
+key_name=forkop-warp-recovery.pem
+key_sha=69f08229539e8497c549b53d8f6b6e71e8a1f36bc648d26bfdf80f09182508f9
+trust_path=/etc/apk/keys/$key_name
 case "$arch" in
     x86_64)
         target=x86-64
@@ -25,6 +36,13 @@ case "$arch" in
         target=mediatek-filogic
         bundle_sha=a5af83742eb0271773627267f0a5f5b98113b0a7cee6e6378cf377e6918ecea4
         core_sha=1c215f169a495e158491b8ff3416bc62c86dae809a9d377c720f0293ef3e674d
+        ;;
+    aarch64_generic)
+        target=rockchip-armv8
+        bundle_sha=3c041efe4826e776a3586ebceeace10438bababd237d10b2dbe90751a40fab8c
+        core_sha=778c98553861ba196f0da712c404ba2d463917a50b4e8ed82254f55f92d7e577
+        key_sha=86a2b95a9d4f23433d30bba6e17a4e2e1c469672408b57aecd3ca1f11a6f4ff6
+        trust_path=/etc/apk/keys/forkop-warp-recovery-aarch64-generic.pem
         ;;
     mipsel_24kc)
         target=ramips-mt7621
@@ -46,9 +64,6 @@ fi
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
-key_name=forkop-warp-recovery.pem
-key_sha=69f08229539e8497c549b53d8f6b6e71e8a1f36bc648d26bfdf80f09182508f9
-trust_path=/etc/apk/keys/$key_name
 
 verify_sha() {
     printf '%s  %s\n' "$1" "$2" | sha256sum -c -

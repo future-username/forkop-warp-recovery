@@ -42,6 +42,8 @@ jobs:
             artifact: x86-64
           - target: mediatek/filogic
             artifact: mediatek-filogic
+          - target: rockchip/armv8
+            artifact: rockchip-armv8
           - target: ramips/mt7621
             artifact: ramips-mt7621
     steps:

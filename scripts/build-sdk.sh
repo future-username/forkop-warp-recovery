@@ -16,6 +16,10 @@ case "$1" in
         arch=aarch64_cortex-a53 goarch=arm64
         sha=1c04ac47bdfc361d6aab299eb520d570e368013dedcb8d29cf39dc7168ae642e
         ;;
+    rockchip/armv8)
+        arch=aarch64_generic goarch=arm64
+        sha=2a45cbfa7e6cce588d006039205afba03bd242e90d2df4dc442920716a642ce0
+        ;;
     ramips/mt7621)
         arch=mipsel_24kc goarch=mipsle
         sha=e4e3f25962ddf3ed55207fed456ecd1d6e55f3482c976b3183a640df6ef0adf0

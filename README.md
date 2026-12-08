@@ -1,15 +1,15 @@
 # Автовосстановление WARP для Forkop
 
-Пакет для OpenWrt 25.12.6. Служба проверяет выбранные туннели Cloudflare WARP через их собственные исходящие подключения sing-box. После трёх подтверждённых отказов она может заменить профиль и проверить результат. Общий предел — пять попыток на секцию. Счётчик хранится на роутере и переживает перезагрузку.
+Пакет для OpenWrt 25.12.5 и 25.12.6. Служба проверяет выбранные туннели Cloudflare WARP через их собственные исходящие подключения sing-box. После трёх подтверждённых отказов она может заменить профиль и проверить результат. Общий предел — пять попыток на секцию. Счётчик хранится на роутере и переживает перезагрузку.
 
 ## Совместимость
 
 | Компонент | Версия |
 |---|---|
-| OpenWrt | 25.12.6, формат APK |
+| OpenWrt | 25.12.5 и 25.12.6, формат APK |
 | Forkop и LuCI | [Forkop 2.0.0, ревизия `9544f3d`](https://github.com/ushan0v/forkop/commit/9544f3de09c62c935e1147147136234594d04f02), пакеты с патчем `2.0.0-r1` |
 | Сетевое ядро | [sing-box-forkop 1.14.4-r1](https://github.com/ushan0v/sing-box-forkop/releases/tag/v1.14.4-r1), сборка с WARP и SOCKS |
-| Цели сборки | `x86/64` · `x86_64`, `mediatek/filogic` · `aarch64_cortex-a53`, `ramips/mt7621` · `mipsel_24kc` |
+| Цели сборки | `x86/64` · `x86_64`, `mediatek/filogic` · `aarch64_cortex-a53`, `rockchip/armv8` · `aarch64_generic`, `ramips/mt7621` · `mipsel_24kc` |
 
 Проверяйте target/subtarget и архитектуру отдельно. Два устройства с одинаковой архитектурой APK могут использовать разные версии OpenWrt и ядра.
 
@@ -17,13 +17,14 @@
 
 ```sh
 ubus call system board
+cat /etc/apk/arch
 apk --print-arch
 apk info -v forkop luci-app-forkop sing-box-forkop
 ```
 
 ## Установка
 
-Выполните одну команду по SSH от имени root на роутере с OpenWrt 25.12.6. Скрипт проверит версию системы, определит архитектуру через `apk --print-arch` и установит нужные APK.
+Выполните одну команду по SSH от имени root на роутере с OpenWrt 25.12.5 или 25.12.6. Скрипт проверит версию системы и определит архитектуру пакетов по `/etc/apk/arch`. Для NanoPi R3S с `rockchip/armv8` он выберет `aarch64_generic`, даже если `apk --print-arch` показывает `aarch64`.
 
 ```sh
 sh -c 'f=$(mktemp) || exit 1; trap "rm -f -- \"\$f\"" EXIT; wget -qO "$f" https://raw.githubusercontent.com/future-username/forkop-warp-recovery/cfbb10fee4d379774f7a3d051dce296302b35dff/install.sh && sh "$f"'
@@ -43,7 +44,7 @@ sha256sum forkop-warp-recovery.pem
 cp forkop-warp-recovery.pem /etc/apk/keys/
 apk verify ./*.apk
 apk add curl
-ARCH=$(apk --print-arch)
+ARCH=$(awk 'NF && $1 !~ /^#/ { print $1; exit }' /etc/apk/arch)
 apk add ./forkop_2.0.0-r1_noarch.apk ./luci-app-forkop_2.0.0-r1_noarch.apk \
   "./forkop-warp-recovery_0.1.0-r1_${ARCH}.apk" \
   ./luci-app-forkop-warp-recovery_0.1.0-r1_noarch.apk
@@ -98,6 +99,7 @@ apk del luci-app-forkop-warp-recovery forkop-warp-recovery
 go test -race -v ./...
 sh scripts/build-sdk.sh x86/64 /secure/forkop-warp-recovery.pem dist/x86-64
 sh scripts/build-sdk.sh mediatek/filogic /secure/forkop-warp-recovery.pem dist/mediatek-filogic
+sh scripts/build-sdk.sh rockchip/armv8 /secure/forkop-warp-recovery.pem dist/rockchip-armv8
 sh scripts/build-sdk.sh ramips/mt7621 /secure/forkop-warp-recovery.pem dist/ramips-mt7621
 ```
 
