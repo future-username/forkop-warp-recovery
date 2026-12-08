@@ -1,0 +1,13 @@
+#!/bin/sh
+case "$1" in
+	list)
+		printf '%s\n' '{"status":{},"check":{},"watch":{"id":"string","enabled":true}}'
+		;;
+	call)
+		case "$2" in
+			status|check|watch) exec /usr/sbin/forkop-warp-recovery rpc "$2" ;;
+			*) exit 1 ;;
+		esac
+		;;
+	*) exit 1 ;;
+esac

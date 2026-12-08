@@ -1,0 +1,11 @@
+{
+  "luci-app-forkop-warp-recovery": {
+    "description": "View Forkop WARP recovery and request diagnostics",
+    "read": {
+      "ubus": { "forkop-warp-recovery": [ "status", "check" ] }
+    },
+    "write": {
+      "ubus": { "forkop-warp-recovery": [ "watch" ] }
+    }
+  }
+}
